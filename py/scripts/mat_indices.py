@@ -9,6 +9,7 @@ glass_data = np.array(np.genfromtxt("data/glass.dat", delimiter=' ', dtype=np.fl
 TiO2_data = np.array(np.genfromtxt("data/TiO2.dat", delimiter=' ', dtype=np.float64))
 PVA_data = np.array(np.genfromtxt("data/PVA.dat", delimiter=' ', dtype=np.float64))
 C8H8_data = np.array(np.genfromtxt("data/C8H8.dat", delimiter=' ', dtype=np.float64))
+AlGaAs_data = np.array(np.genfromtxt("data/algaas.dat", delimiter=' ', dtype=np.float64))
 
 def al_n(wl):
     return interp1d(al_data[:,0],al_data[:,1])(wl)[()]
@@ -42,3 +43,7 @@ def C8H8_n(wl):
     return interp1d(C8H8_data[:,0],C8H8_data[:,1])(wl)[()]
 def C8H8_k(wl):
     return interp1d(C8H8_data[:,0],C8H8_data[:,2])(wl)[()]
+def AlGaAs_n(wl):
+    return interp1d(AlGaAs_data[:,0],AlGaAs_data[:,1])(wl)[()]
+def AlGaAs_k(wl):
+    return interp1d(AlGaAs_data[:,0],AlGaAs_data[:,2])(wl)[()]
