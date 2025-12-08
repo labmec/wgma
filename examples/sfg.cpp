@@ -15,6 +15,7 @@
 #include "post/waveguidecoupling.hpp"
 #include "post/orthowgsol.hpp"
 #include "post/exportsolution.hpp"
+#include "materials/scattcurrentsrc.hpp"
 #include "util.hpp"                // for CreatePath, ExtractPath
 #include <json_util.hpp>
 #include <rapidcsv.h>
@@ -37,7 +38,8 @@ using namespace std::complex_literals;
 
 //function for computing the refractive index
 typedef std::function<CSTATE(STATE)> n_func;
-
+//function for computing the source term
+typedef std::function<void(const TPZVec<TPZMaterialDataT<CSTATE>>&,wgma::materials::CurrentSource3D &)> src_func;
 
 
 //!minimum shared sim data
@@ -1343,15 +1345,13 @@ void LoadPolarisationSource(TPZAutoPointer<TPZCompMesh> scatt_mesh,
                             TPZAutoPointer<TPZCompMesh> pump_mesh,
                             TPZAutoPointer<TPZCompMesh> sign_mesh,
                             const std::set<int> &pol_mats,
-                            const STATE wavelength);
+                            const src_func &src);
 #include "TPZCompMeshTools.h"
 #include "pzsubcmesh.h"
 #include "pzinterpolationspace.h"
 #include "TPZMultiphysicsCompMesh.h"
 #include <pzcondensedcompel.h>
 #include <TPZNullMaterialCS.h>
-
-#include "materials/scattcurrentsrc.hpp"
 
 TPZAutoPointer<TPZCompMesh>
 SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
@@ -1479,9 +1479,35 @@ SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
   }
 
   if(is_polarisation){
+
+    /*
+      -j w u0 J \cdot F^*
+      J = -j w Pnl (dezert 2022 [in the paper it uses 2w as the nlin wavelength])
+      Pnl_i =  e0 xi Ej Ek (dezert2022)
+      so the resulting source term is:
+      -(k0)^2 xi Ej Ek
+    */
+    const auto wavelength = simdata.lambda;
+    //200e-12 m/V is 200e-6 um/V
+    constexpr CSTATE xi{200e-6};
+    const CSTATE k0{2*M_PI/wavelength};
+    const CSTATE coeff = -k0 * k0 * xi;
+    auto SrcTerm = [coeff](const TPZVec<TPZMaterialDataT<CSTATE>>&datavec,
+                           wgma::materials::CurrentSource3D &ptsol){
+      //x (for debugging)
+      ptsol.x = datavec[0].x;
+      //sol
+      ptsol.j.Resize(3,1);
+        
+      ptsol.j(0,0) = coeff * (datavec[0].sol[0][0]+datavec[1].sol[0][0]);
+      ptsol.j(1,0) = coeff * (datavec[0].sol[0][1]+datavec[1].sol[0][1]);
+      ptsol.j(2,0) = coeff * (datavec[0].sol[0][2]+datavec[1].sol[0][2]);
+      
+    };
+    
     //now we need to load the polarisation in the memory
     LoadPolarisationSource(scatt_mesh_wpbc, pump_data->cmesh,sign_data->cmesh,
-                           polarisation_mats, simdata.lambda);
+                           polarisation_mats, SrcTerm);
   }
 
   /*
@@ -1512,16 +1538,40 @@ SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
 
   TPZFMatrix<CSTATE> &sol = scatt_mesh_wpbc->Solution();
     
+  //exporting .csv and printing
   {
+    std::string outputfile = simdata.prefix+"_reflection.csv";
+    std::ofstream ost;
+    ost.open(outputfile, std::ios_base::app);
+    ost << std::setprecision(std::numeric_limits<STATE>::max_digits10);
+    ost << simdata.lambda<<',';
     //for now we assume they are sequential
-    const int nm = 2;
-    if(src_coeffs.size() == 0){
-      src_coeffs.Resize(nm);
+    const int coeff_sz = simdata.source_coeffs.size();
+    //sfg simulation
+    if(coeff_sz == 0 && src_coeffs.size() == 0){
+      src_coeffs.resize(2);
     }
+    
+    const int nm = coeff_sz == 0 ? 2 : coeff_sz;
     std::cout<<"wavelength: "<<simdata.lambda;
+    //as to normalise the Sparams
+    CSTATE total_field{0};
+
+    if(coeff_sz)
+    {
+      for(int i = 0; i < nm; i++){
+        total_field+=src_coeffs[i];
+      }
+    }
+    else
+    {
+      total_field = 1;
+    }
+    
+    
     for(int i = 0; i < nm; i++){
-      const auto s11 = sol.GetVal(refl_pos+i,0)-src_coeffs[i];
-      const auto s21 =  trans_pos >= 0 ? sol.GetVal(trans_pos+i,0) : 0;
+      const auto s11 = (sol.GetVal(refl_pos+i,0)-src_coeffs[i])/total_field;
+      const auto s21 =  trans_pos >= 0 ? sol.GetVal(trans_pos+i,0)/total_field : 0;
       const auto ref = std::abs(s11)*std::abs(s11);
       const auto trans = std::abs(s21)*std::abs(s21);
       std::cout<<" src "<<src_coeffs[i]
@@ -1530,15 +1580,6 @@ SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
                <<" s21 "<<s21
                <<" trans "<<trans
                <<" t + r "<<trans+ref<<std::endl;
-    }
-    std::string outputfile = simdata.prefix+"_reflection.csv";
-    std::ofstream ost;
-    ost.open(outputfile, std::ios_base::app);
-    ost << std::setprecision(std::numeric_limits<STATE>::max_digits10);
-    ost << simdata.lambda<<',';
-    for(int i = 0; i < nm; i++){
-      const CSTATE s11 = sol.GetVal(refl_pos+i,0)-src_coeffs[i];
-      const CSTATE s21 = trans_pos >= 0 ? sol.GetVal(trans_pos+i,0) : 0;
       const char s11_sign = s11.imag() > 0 ? '+' : '-';
       const char s21_sign = s21.imag() > 0 ? '+' : '-';
       ost <<s11.real()<<s11_sign<<std::abs(s11.imag())<<'j'<<','
@@ -1546,61 +1587,63 @@ SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
     }
     //useful for debuggin weird results
     ost <<computed_res<<std::endl;
-    //now we export the solution at points (if requested)
-    if(simdata.export_sol){
-      using namespace wgma::post;
-      //hcurl in 3d space
-      const int soldim{3};
-      std::set<int> matids;
-
-      //all vol materials
-      auto matmap = gmshmats[3];
-      //if empty, we will post-process everywhere
-      for(auto mat : simdata.export_mats){
-        matids.insert(matmap.at(mat));
-      }
-      
-      
-      auto export_sol = ExportSolution<SingleSpaceIntegrator>(scatt_mesh_wpbc,
-                                                              matids,
-                                                              simdata.n_threads);
-      export_sol.StoreSolutionAtPoints(soldim);
-      //!weight of a given integration point
-      const auto &weightvec = export_sol.GetIntWeightAtPoints();
-      //!solution vector, size = soldim*npts
-      const auto &solvec= export_sol.GetSolutionAtPoints();
-      //!position vector, size = 3*npts
-      const auto &xvec= export_sol.GetCoordinatesAtPoints();
-      
-      const auto nel = solvec.size()/soldim;
-      //stupid checks just to be sure
-      if( (solvec.size() % soldim) != 0 ){
-        DebugStop();
-      }
-      if(weightvec.size() * soldim != solvec.size()){
-        DebugStop();
-      }
-      const auto npts = weightvec.size();
-      std::string outputfile = simdata.prefix+"_sol_"+std::to_string(iwl)+".csv";
-      std::ofstream ost;
-      ost.open(outputfile, std::ios_base::out);
-      ost << std::setprecision(std::numeric_limits<STATE>::max_digits10);
-      
-      int64_t solcount{0};
-      for(auto ipt = 0; ipt < npts; ipt++){
-        ost << xvec[ipt*3+0] << ','
-            << xvec[ipt*3+1] << ','
-            << xvec[ipt*3+2] << ',';
-        for(int i = 0; i < soldim; i++){
-          const CSTATE val = solvec[solcount++];
-          const char val_sign = val.imag() > 0 ? '+' : '-';
-          ost <<val.real()<<val_sign<<std::abs(val.imag())<<"j,";
-        }
-        ost << weightvec[ipt] << '\n';
-      }
-    }
   }
 
+  std::cout<<"ok2"<<std::endl;
+  //now we export the solution at points (if requested)
+  if(simdata.export_sol){
+    using namespace wgma::post;
+    //hcurl in 3d space
+    const int soldim{3};
+    std::set<int> matids;
+
+    //all vol materials
+    auto matmap = gmshmats[3];
+    //if empty, we will post-process everywhere
+    for(auto mat : simdata.export_mats){
+      matids.insert(matmap.at(mat));
+    }
+      
+      
+    auto export_sol = ExportSolution<SingleSpaceIntegrator>(scatt_mesh_wpbc,
+                                                            matids,
+                                                            simdata.n_threads);
+    export_sol.StoreSolutionAtPoints(soldim);
+    //!weight of a given integration point
+    const auto &weightvec = export_sol.GetIntWeightAtPoints();
+    //!solution vector, size = soldim*npts
+    const auto &solvec= export_sol.GetSolutionAtPoints();
+    //!position vector, size = 3*npts
+    const auto &xvec= export_sol.GetCoordinatesAtPoints();
+      
+    const auto nel = solvec.size()/soldim;
+    //stupid checks just to be sure
+    if( (solvec.size() % soldim) != 0 ){
+      DebugStop();
+    }
+    if(weightvec.size() * soldim != solvec.size()){
+      DebugStop();
+    }
+    const auto npts = weightvec.size();
+    std::string outputfile = simdata.prefix+"_sol_"+std::to_string(iwl)+".csv";
+    std::ofstream ost;
+    ost.open(outputfile, std::ios_base::out);
+    ost << std::setprecision(std::numeric_limits<STATE>::max_digits10);
+      
+    int64_t solcount{0};
+    for(auto ipt = 0; ipt < npts; ipt++){
+      ost << xvec[ipt*3+0] << ','
+          << xvec[ipt*3+1] << ','
+          << xvec[ipt*3+2] << ',';
+      for(int i = 0; i < soldim; i++){
+        const CSTATE val = solvec[solcount++];
+        const char val_sign = val.imag() > 0 ? '+' : '-';
+        ost <<val.real()<<val_sign<<std::abs(val.imag())<<"j,";
+      }
+      ost << weightvec[ipt] << '\n';
+    }
+  }
+  std::cout<<"ok3"<<std::endl;
   if(computed_res > simdata.solver_tol){
     //fall back to direct solver
     simdata.direct_solver = true;
@@ -1848,7 +1891,7 @@ void LoadPolarisationSource(TPZAutoPointer<TPZCompMesh> scatt_mesh,
                             TPZAutoPointer<TPZCompMesh> pump_mesh,
                             TPZAutoPointer<TPZCompMesh> sign_mesh,
                             const std::set<int> &src_id_set,
-                            const STATE wavelength)
+                            const src_func &src)
 {
   auto  *gmesh = scatt_mesh->Reference();
 
@@ -1921,36 +1964,18 @@ void LoadPolarisationSource(TPZAutoPointer<TPZCompMesh> scatt_mesh,
     TPZManVector<REAL,3> pt_qsi(intrule.Dimension());
     REAL w{0};
 
-    /*
-          -j w u0 J \cdot F^*
-          J = -j 2 w Pnl (dezert 2022)
-          Pnl_i =  e0 xi Ej Ek (dezert2022)
-          so the resulting source term is:
-          - 2 (k0)^2 xi Ej Ek
-        */
-    //200e-12 m/V is 200e-6 um/V
-    constexpr CSTATE xi{200e-6};
-    const CSTATE k0{2*M_PI/wavelength};
-    const CSTATE coeff = -2.0 * k0 * k0 * xi;
+   
     //number of integration points
     const auto npts = mem_indices.size();
+    TPZManVector<TPZTransform<> > trvec;
     for(auto ipt = 0; ipt < npts; ipt++){
         intrule.Point(ipt, pt_qsi, w);
         
         for(auto &data : datavec){data.fNeedsSol = true;}
-        TPZManVector<TPZTransform<> > trvec;
         mfcel->AffineTransform(trvec);
         mfcel->ComputeRequiredData(pt_qsi, trvec, datavec);
         wgma::materials::CurrentSource3D ptsol;
-        //x (for debugging)
-        ptsol.x = datavec[0].x;
-        //sol
-        ptsol.j.Resize(3,1);
-        
-        ptsol.j(0,0) = coeff * (datavec[0].sol[0][0]+datavec[1].sol[0][0]);
-        ptsol.j(1,0) = coeff * (datavec[0].sol[0][1]+datavec[1].sol[0][1]);
-        ptsol.j(2,0) = coeff * (datavec[0].sol[0][2]+datavec[1].sol[0][2]);
-        
+        src(datavec,ptsol);
         (*(mat->GetMemory()))[mem_indices[ipt]] = ptsol;
       }
   }
