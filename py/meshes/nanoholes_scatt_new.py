@@ -81,43 +81,46 @@ def nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, radius, theta,
     cyl1 = CylinderData(radius,x_holes[0], y_holes[0], z_ag, 0,0, h_ag)
     create_cyl(cyl1)
     cyl2 = CylinderData()
-    if len(x_holes ) > 1:
+
+    objs = []
+    tools = []
+    if len(x_holes) > 1:
         # cyl 2
         cyl2 = CylinderData(radius,x_holes[1], y_holes[1], z_ag, 0,0, h_ag)
         create_cyl(cyl2)
 
 
-    #assumptions:
-    #x_holes is always zero
-    xtg = np.abs(x_holes[0])+radius*np.sin(theta)
-    ytg = np.abs(y_holes[0])-radius*np.cos(theta)
-    gmsh.model.occ.add_point(xtg,ytg,z_ag)
-    xnewc = np.tan(theta) * abs(y_holes[0])
-    ynewc = 0
-    rnewc = np.sqrt((ytg-ynewc)**2 + (xtg-xnewc)**2)
-    cyl3 = CylinderData(rnewc,xnewc, ynewc, z_ag, 0,0, h_ag)
-    create_cyl(cyl3)
-    cyl4 = CylinderData(rnewc,-xnewc, ynewc, z_ag, 0,0, h_ag)
-    create_cyl(cyl4)
-    
-    #now we create the box
-    bx_sz_x = 2*abs(xtg)
-    bx_sz_y = 2*abs(ytg)
-    inner_bx = BoxData(-abs(xtg), -abs(ytg), z_ag, bx_sz_x, bx_sz_y, h_ag)
-    create_box(inner_bx)
+        #assumptions:
+        #x_holes is always zero
+        xtg = np.abs(x_holes[0])+radius*np.sin(theta)
+        ytg = np.abs(y_holes[0])-radius*np.cos(theta)
+        gmsh.model.occ.add_point(xtg,ytg,z_ag)
+        xnewc = np.tan(theta) * abs(y_holes[0])
+        ynewc = 0
+        rnewc = np.sqrt((ytg-ynewc)**2 + (xtg-xnewc)**2)
+        cyl3 = CylinderData(rnewc,xnewc, ynewc, z_ag, 0,0, h_ag)
+        create_cyl(cyl3)
+        cyl4 = CylinderData(rnewc,-xnewc, ynewc, z_ag, 0,0, h_ag)
+        create_cyl(cyl4)
+        if radius == 0.1:
+            print(f"{xtg=} {ytg=} {rnewc=} {xnewc=} {ynewc=}")
 
-    odt = gmsh.model.occ.cut([(3,t) for t in inner_bx.tag], [(3,t) for t in cyl3.tag + cyl4.tag],removeObject=True,removeTool=True)[0]
-    inner_bx.tag = [odt[0][1]]
-    
+        #now we create the box
+        bx_sz_x = 2*abs(xtg)
+        bx_sz_y = 2*abs(ytg)
+        inner_bx = BoxData(-abs(xtg), -abs(ytg), z_ag, bx_sz_x, bx_sz_y, h_ag)
+        create_box(inner_bx)
 
-    # now we cut the holes from the silver
-    objs = []
-    [objs.append((3, t)) for t in ag.tag]
-    tools = []
-    [tools.append((3, t)) for t in cyl1.tag+cyl2.tag+inner_bx.tag]
+        odt = gmsh.model.occ.cut([(3,t) for t in inner_bx.tag], [(3,t) for t in cyl3.tag + cyl4.tag],removeObject=True,removeTool=True)[0]
+        inner_bx.tag = [odt[0][1]]
+        [objs.append((3, t)) for t in ag.tag]
+        [tools.append((3, t)) for t in cyl1.tag+cyl2.tag+inner_bx.tag]
+    else:
+        [objs.append((3, t)) for t in ag.tag]
+        [tools.append((3, t)) for t in cyl1.tag]
+    return
     ag_map = apply_boolean_operation(objs, tools, "cut", False)
     remap_tags([ag], ag_map)
-
     gmsh.model.occ.synchronize()
     
     x_holes_max=y_holes_max=z_holes_max = -period
@@ -191,11 +194,11 @@ def nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, radius, theta,
     vol_list = [air,sub,ag,dummy]
     surf_list = [x_plane]
     gmsh.model.occ.synchronize()
-    cut_vol_with_plane(vol_list,surf_list,0.000001,include_bnd=False)
+    cut_vol_with_plane(vol_list,surf_list,0.000001)
     gmsh.model.occ.synchronize()
 
     surf_list = [y_plane]
-    cut_vol_with_plane(vol_list,surf_list,0.000001,include_bnd=False)
+    cut_vol_with_plane(vol_list,surf_list,0.000001)
     gmsh.model.occ.synchronize()
 
 
@@ -281,7 +284,7 @@ def nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, radius, theta,
     
 
     pmlmap = {}
-    nlayerspml = 3
+    nlayerspml = 6
     pmlmap.update(create_pml_region(xp, "xp", d_pml_xy, nlayerspml))
     pmlmap.update(create_pml_region(xm, "xm", d_pml_xy, nlayerspml))
     pmlmap.update(create_pml_region(yp, "yp", d_pml_xy, nlayerspml))
@@ -532,8 +535,9 @@ def nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, radius, theta,
     #just to avoid anything weird
     del cyl1
     del cyl2
-    del cyl3
-    del cyl4
+    if len(x_holes) > 1:
+        del cyl3
+        del cyl4
     cylvec = []    
     for t in all_cyls:
         _,reals = gmsh.model.get_entity_properties(2,t)
@@ -573,39 +577,133 @@ def nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, radius, theta,
 
 
 nel = 6
-min_wavelength = 600/1000
+min_wavelength = 700/1000
 el_air = min_wavelength/nel
 el_sub = min_wavelength/(1.45*nel)
 el_ag = min_wavelength/(4*nel)
 el_small = el_ag/3
 
 
-r= 100/1000
-theta = np.pi/10
-dist = 200/1000
+
 
 
 # how far the pml is from the nanoaperture
-dist_pml = 700/1000
-period = dist + 2*dist_pml
-period = 900/1000
-d_pml_xy = 400/1000
-d_pml_z = 400/1000
+dist_pml = 1500/1000
+d_pml_xy = 800/1000
+d_pml_z = 800/1000
 
 h_sub = 200/1000
 h_air = 500/1000
 h_ag= 50/1000
-#two holes, 50nm
+
+
+#holes of r=100nm (nanoparticles of 500nm)
+r= 100/1000
+
+##two holes with waist 70nm
+dist = 2*r
 x_holes = np.array([0,0])
 y_holes = np.array([-dist/2,dist/2])
-filename = "../../build/examples/meshes/nanop_two_holes_50_s"
+##placing PML at fixed distance from the aperture
+period = max(max(x_holes),max(y_holes)) + r + dist_pml
+theta = np.pi/7.5
+filename = "../../build/examples/meshes/nanop_two_holes_r100_s"
 nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, r, theta, x_holes, y_holes,
            el_air, el_sub, el_ag, el_small, filename)
-h_sub = 200/1000
-h_air = 500/1000
-h_ag= 100/1000
-h_air = h_air-h_ag
-#two holes, 100nm
-filename = "../../build/examples/meshes/nanop_two_holes_100_s"
+
+
+##one hole
+x_holes = np.array([0])
+y_holes = np.array([0])
+##placing PML at fixed distance from the aperture
+period = max(max(x_holes),max(y_holes)) + r + dist_pml
+
+filename = "../../build/examples/meshes/nanop_one_hole_r100_s"
+nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, r, theta, x_holes, y_holes,
+           el_air, el_sub, el_ag, el_small, filename)
+
+
+#holes of r=25nm (nanoparticles of 200nm)
+r= 25/1000
+
+#two holes with waist 30nm
+dist = 2*r
+x_holes = np.array([0,0])
+y_holes = np.array([-dist/2,dist/2])
+##placing PML at fixed distance from the aperture
+period = max(max(x_holes),max(y_holes)) + r + dist_pml
+
+theta = np.pi/3.85
+filename = "../../build/examples/meshes/nanop_two_holes_r25_s"
+nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, r, theta, x_holes, y_holes,
+           el_air, el_sub, el_ag, el_small, filename)
+##one hole
+x_holes = np.array([0])
+y_holes = np.array([0])
+##placing PML at fixed distance from the aperture
+period = max(max(x_holes),max(y_holes)) + r + dist_pml
+
+filename = "../../build/examples/meshes/nanop_one_hole_r25_s"
+nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, r, theta, x_holes, y_holes,
+           el_air, el_sub, el_ag, el_small, filename)
+
+
+##############
+# variations #
+##############
+
+#holes of r=100nm (nanoparticles of 500nm) with h=75nm
+r= 100/1000
+h_ag = 75/1000
+##two holes with waist 70nm
+dist = 2*r
+x_holes = np.array([0,0])
+y_holes = np.array([-dist/2,dist/2])
+##placing PML at fixed distance from the aperture
+period = max(max(x_holes),max(y_holes)) + r + dist_pml
+theta = np.pi/7.5
+filename = "../../build/examples/meshes/nanop_two_holes_r100_h75_s"
+nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, r, theta, x_holes, y_holes,
+           el_air, el_sub, el_ag, el_small, filename)
+
+#holes of r=100nm (nanoparticles of 500nm) with h=100nm
+r= 100/1000
+h_ag = 100/1000
+##two holes with waist 70nm
+dist = 2*r
+x_holes = np.array([0,0])
+y_holes = np.array([-dist/2,dist/2])
+##placing PML at fixed distance from the aperture
+period = max(max(x_holes),max(y_holes)) + r + dist_pml
+theta = np.pi/7.5
+filename = "../../build/examples/meshes/nanop_two_holes_r100_h100_s"
+nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, r, theta, x_holes, y_holes,
+           el_air, el_sub, el_ag, el_small, filename)
+
+#holes of r=110nm (slightly bigger nanoparticles) with h=50nm
+r= 110/1000
+h_ag = 50/1000
+##two holes with waist 70nm
+dist = 2*r
+x_holes = np.array([0,0])
+y_holes = np.array([-dist/2,dist/2])
+##placing PML at fixed distance from the aperture
+period = max(max(x_holes),max(y_holes)) + r + dist_pml
+theta = np.pi/7.5
+filename = "../../build/examples/meshes/nanop_two_holes_r110_s"
+nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, r, theta, x_holes, y_holes,
+           el_air, el_sub, el_ag, el_small, filename)
+
+#holes of r=90nm (slightly smaller nanoparticles) with h=50nm
+r= 90/1000
+h_ag = 50/1000
+##two holes with waist 70nm
+dist = 2*r
+x_holes = np.array([0,0])
+y_holes = np.array([-dist/2,dist/2])
+##placing PML at fixed distance from the aperture
+period = max(max(x_holes),max(y_holes)) + r + dist_pml
+theta = np.pi/7.5
+filename = "../../build/examples/meshes/nanop_two_holes_r90_s"
 nanop_mesh(period, d_pml_xy, d_pml_z, h_sub, h_air, h_ag, r, theta, x_holes, y_holes,
            el_air, el_sub, el_ag, el_small, filename)
