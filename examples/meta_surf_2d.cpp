@@ -277,6 +277,9 @@ int main(int argc, char *argv[]) {
   //number of wavelength points
   const int nwl_pts = simdata.wl_vec.size();
   std::cout<<"Running for "<<nwl_pts<<" wavelengths"<<std::endl;
+
+  //if there was an error in the last point
+  bool last_pt_error{true};
   for(int iwl = 0; iwl < nwl_pts; iwl++){
     TPZSimpleTimer timer("Total",true);
     auto timer_begin = std::chrono::high_resolution_clock::now();
@@ -345,9 +348,20 @@ int main(int argc, char *argv[]) {
     auto timer_end = std::chrono::high_resolution_clock::now();
     std::chrono::duration<double, std::milli> duration = timer_end-timer_begin;
     std::cout<<"wavelength "<<simdata.lambda<<" took "<<duration.count()<<" ms"<<std::endl;
+    //we go back to iterative solver
     if(res > simdata.solver_tol){
-      //fall back to direct solver
-      simdata.direct_solver = true;
+      //try again
+      last_sol.Zero();
+      std::cout<<"trying again for wavelength "<<simdata.lambda<<std::endl;
+      if(last_pt_error == true){//we resort to direct solver, second time this is happening
+        std::cout<<"\tdirect solver for wavelength "<<simdata.lambda<<std::endl;
+        simdata.direct_solver = true;
+      }
+      last_pt_error = true;
+      iwl--;
+    }else{
+      last_pt_error = false;
+      simdata.direct_solver = false;
     }
   }
   auto total_timer_end = std::chrono::high_resolution_clock::now();
@@ -1593,14 +1607,14 @@ REAL SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
                          refl_pos,
                          trans_pos
                          );
-  //plot
-  if(simdata.export_vtk_scatt){vtk.Do();}
   //get reflection and transmission
 
   TPZFMatrix<CSTATE> &sol = scatt_mesh_wpbc->Solution();
 
   //exporting .csv and printing
-  {
+  if(computed_res <= simdata.solver_tol) {
+    //plot
+    if(simdata.export_vtk_scatt){vtk.Do();}
     std::string outputfile = simdata.prefix+"_reflection.csv";
     std::ofstream ost;
     ost.open(outputfile, std::ios_base::app);
