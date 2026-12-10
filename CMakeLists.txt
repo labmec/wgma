@@ -56,7 +56,7 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
 endif()
 target_link_libraries(wgma PUBLIC nlohmann_json::nlohmann_json)
 
-find_package(rapidcsv 8.50 QUIET)
+find_package(rapidcsv 8.99 QUIET)
 if(NOT TARGET rapidcsv)
   #could not find package, downloading it
   include(FetchContent)
@@ -71,7 +71,7 @@ if(NOT TARGET rapidcsv)
     GIT_REPOSITORY https://github.com/d99kris/rapidcsv.git
     GIT_PROGRESS TRUE
     GIT_SHALLOW TRUE
-    GIT_TAG v8.50)
+    GIT_TAG v8.99)
 
   FetchContent_MakeAvailable(rapidcsv)
 
