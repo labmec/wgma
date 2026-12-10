@@ -2205,6 +2205,16 @@ REAL RestrictDofsAndSolve(TPZAutoPointer<TPZCompMesh> scatt_mesh,
     trans_pos = -1;
   }
 
+  {
+    auto &solver = dynamic_cast<TPZStepSolver<CSTATE>&>(scatt_an.GetSolver());
+    if(!simdata.direct_solver){
+      if(solver.NumIterations() < 2){
+        std::cout<<"wavelength is "<<simdata.lambda<<" being aborted due to low number of iterations"<<std::endl;
+        return 10;
+      }
+    }
+  }
+
   return scatt_an.GetResidual();
 }
 
