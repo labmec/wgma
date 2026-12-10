@@ -849,14 +849,18 @@ void
 BlockPrecond::SmoothBlock(const int bl, TPZFMatrix<CSTATE> &du,
                           const TPZFMatrix<CSTATE>&rhs)
 {
-  TPZFNMatrix<10000,CSTATE> resloc;
+
+  const auto bs = this->BlockSize(bl);
+  // per-thread scratch: grows to the largest block seen, never re-initialized
+  thread_local std::vector<CSTATE> buf;
+  if(buf.size() < (size_t)bs) buf.resize(bs);
+  TPZFMatrix<CSTATE> resloc(bs, 1, buf.data(), buf.size());   // view, no zero-fill
 
   const auto &refmat = this->fReferenceMatrix;
 
   TPZManVector<int64_t,400> indices;
   this->BlockIndices(bl,indices);
-  
-  const auto bs = this->BlockSize(bl);
+
   resloc.Resize(bs, 1);
   for (size_t ieq = 0; ieq < bs; ieq++)
   {
