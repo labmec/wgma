@@ -178,7 +178,7 @@ namespace wgma::scattering{
      @param[in] lambda operational wavelength
      @param[in] scale geometric scaling (characteristic length) for better floating point precision
   */
-  TPZAutoPointer<TPZCompMesh>
+  inline TPZAutoPointer<TPZCompMesh>
   CMeshScattering2D(TPZAutoPointer<TPZGeoMesh> gmesh,
                     const planarwg::mode mode, int pOrder,
                     cmeshtools::PhysicalData &data,
@@ -226,7 +226,7 @@ Usually the source will be the result of a previously computed modal analysis.
      @param[in] lambda operational wavelength
      @param[in] scale geometric scaling (characteristic length) for better floating point precision
   */
-  TPZAutoPointer<TPZCompMesh>
+  inline TPZAutoPointer<TPZCompMesh>
   CMeshScattering3D(TPZAutoPointer<TPZGeoMesh> gmesh,
                     int pOrder,
                     cmeshtools::PhysicalData &data,
@@ -273,7 +273,7 @@ Usually the source will be the result of a previously computed modal analysis.
      @param[in] lambda operational wavelength
      @param[in] scale geometric scaling (characteristic length) for better floating point precision
   */
-  TPZAutoPointer<TPZCompMesh>
+  inline TPZAutoPointer<TPZCompMesh>
   CMeshScattering3DVolSource(TPZAutoPointer<TPZGeoMesh> gmesh,
                     int pOrder,
                     cmeshtools::PhysicalData &data,
