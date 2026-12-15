@@ -184,7 +184,7 @@ namespace wgma::planewaveanalysis{
     }
     for(auto [matid, er, ur] : data.matinfovec){
       auto *matWG = new wgma::materials::PlaneWaveSolutions(
-        matid,lambda,er,lx,ly,max_k);
+        matid,lambda/scale,er,lx,ly,max_k);
       cmeshMF->InsertMaterialObject(matWG);
       realvolmats.insert(matid);
       volmats.insert(matid);
