@@ -346,7 +346,15 @@ namespace wgma::wganalysis{
    */
   void SetupModalAnalysisMaterials(TPZAutoPointer<TPZGeoMesh> &gmesh, cmeshtools::PhysicalData& data,
                                    std::set<int>&volmats, std::set<int>&pmlmats);
-  
+
+  //!Modal analysis of 2D waveguides with periodic boundaries
+  TPZVec<TPZAutoPointer<TPZCompMesh>>
+  CMeshWgma2DPeriodic(TPZAutoPointer<TPZGeoMesh> gmesh, int pOrder,
+                      cmeshtools::PhysicalData &data,
+                      const TPZVec<TPZAutoPointer<std::map<int64_t,int64_t>>> &el_map,
+                      const STATE lambda, const REAL &scale,
+                      bool verbose);
+
   /**
      @brief Creates the computational meshes used for approximating the waveguide EVP in two dimensions.
      Three meshes will be created: one for the H1 approximation space, one for the
@@ -357,18 +365,15 @@ namespace wgma::wganalysis{
      @param[in] lambda operational wavelength
      @param[in] scale geometric scaling (characteristic length) for better floating point precision
   */
-  TPZVec<TPZAutoPointer<TPZCompMesh>>
+  inline TPZVec<TPZAutoPointer<TPZCompMesh>>
   CMeshWgma2D(TPZAutoPointer<TPZGeoMesh> gmesh, int pOrder,
               cmeshtools::PhysicalData &data,
-              const STATE lambda, const REAL &scale, const bool verbose=false);
-
-  //!Modal analysis of 2D waveguides with periodic boundaries
-  TPZVec<TPZAutoPointer<TPZCompMesh>>
-  CMeshWgma2DPeriodic(TPZAutoPointer<TPZGeoMesh> gmesh, int pOrder,
-                      cmeshtools::PhysicalData &data,
-                      const TPZVec<TPZAutoPointer<std::map<int64_t,int64_t>>> &el_map,
-                      const STATE lambda, const REAL &scale,
-                      bool verbose);
+              const STATE lambda, const REAL &scale, const bool verbose=false)
+  {
+    //no periodicity: same as the periodic version with an empty element map
+    const TPZVec<TPZAutoPointer<std::map<int64_t,int64_t>>> no_periodic_els;
+    return CMeshWgma2DPeriodic(gmesh,pOrder,data,no_periodic_els,lambda,scale,verbose);
+  }
   
   TPZVec<TPZAutoPointer<TPZCompMesh>>
   CMeshWgmaAniso2D(TPZAutoPointer<TPZGeoMesh> gmesh, int pOrder,

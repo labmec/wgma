@@ -1252,59 +1252,7 @@ STATE Wgma2D::ComputeResidual(){
       bc.volid = res.value();
     }
   }
-  
-  TPZVec<TPZAutoPointer<TPZCompMesh>>
-  CMeshWgma2D(TPZAutoPointer<TPZGeoMesh> gmesh, int pOrder,
-              cmeshtools::PhysicalData &data,
-              const STATE lambda, const REAL &scale,
-              bool verbose)
-  {
-    TPZSimpleTimer timer ("Create cmesh");
 
-    std::set<int> volmats, pmlmats;
-
-    SetupModalAnalysisMaterials(gmesh,data,volmats,pmlmats);
-    /*
-      First we create the computational mesh associated with the H1 space
-      (ez component)
-    */
-    bool ish1 = true;
-    TPZAutoPointer<TPZCompMesh> cmeshH1 =
-      CreateAtomicWgma2D(gmesh, ish1,pOrder,volmats,pmlmats, data.bcvec,data.probevec);
-
-    /*
-      Then we create the computational mesh associated with the HCurl space
-    */
-    ish1 = false;
-    TPZAutoPointer<TPZCompMesh> cmeshHCurl =
-      CreateAtomicWgma2D(gmesh, ish1,pOrder,volmats,pmlmats, data.bcvec,data.probevec);
-
-    /*
-      Now we create the MF mesh
-    */
-    TPZAutoPointer<TPZCompMesh> cmeshMF =
-      CreateMfWgma2D(gmesh, data, lambda, scale, verbose);
-
-    TPZManVector<TPZCompMesh*,3> meshVecIn(2);
-    meshVecIn[TPZWgma::H1Index()] = cmeshH1.operator->();
-    meshVecIn[TPZWgma::HCurlIndex()] = cmeshHCurl.operator->();
-
-  
-    TPZBuildMultiphysicsMesh::AddElements(meshVecIn, cmeshMF.operator->());
-    TPZBuildMultiphysicsMesh::AddConnects(meshVecIn, cmeshMF.operator->());
-    TPZBuildMultiphysicsMesh::TransferFromMeshes(meshVecIn, cmeshMF.operator->());
-
-    cmeshMF->ExpandSolution();
-    cmeshMF->ComputeNodElCon();
-    cmeshMF->CleanUpUnconnectedNodes();
-
-    TPZVec<TPZAutoPointer<TPZCompMesh>> meshVec(3,nullptr);
-    meshVec[0] = cmeshMF;
-    meshVec[1 + TPZWgma::H1Index()] = cmeshH1;
-    meshVec[1 + TPZWgma::HCurlIndex()] = cmeshHCurl;
-    return meshVec;
-  
-  }
 
   TPZVec<TPZAutoPointer<TPZCompMesh>>
   CMeshWgmaAniso2D(TPZAutoPointer<TPZGeoMesh> gmesh, int pOrder,
