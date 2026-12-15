@@ -580,7 +580,7 @@ STATE Wgma2D::ComputeResidual(){
     const auto neq = m_cmesh_mf->NEquations();
     const auto nel = m_cmesh_mf->NElements();
     const auto porder = m_cmesh_mf->GetDefaultOrder();
-    
+    eigeninfo << "neq,nel,h,porder,lambda,[eigenvalues]\n";
     eigeninfo << std::fixed << neq << "," << nel << ",";
     eigeninfo << std::fixed << hSize << "," << porder<<",";
     eigeninfo << std::fixed << lambda<<",";
