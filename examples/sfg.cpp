@@ -11,6 +11,7 @@
 #include "wganalysis.hpp"          // for Wgma2D, CMeshWgma2D2D
 #include "planewaveanalysis.hpp"
 #include "scattering.hpp"          // for CMeshScattering3D
+#include "wpbc.hpp"
 #include "gmeshtools.hpp"
 #include "post/waveguidecoupling.hpp"
 #include "post/orthowgsol.hpp"
@@ -37,6 +38,11 @@
 using namespace std::complex_literals;
 
 //function for computing the refractive index
+using wgma::scattering::ModalData;
+using wgma::scattering::WpbcData;
+using wgma::scattering::SplitMaterialsNearWpbc;
+using wgma::scattering::UpdatePhysicalDataSplittedMats;
+
 typedef std::function<CSTATE(STATE)> n_func;
 //function for computing the source term
 typedef std::function<void(const TPZVec<TPZMaterialDataT<CSTATE>>&,wgma::materials::CurrentSource3D &)> src_func;
@@ -121,13 +127,6 @@ struct SimData{
 };
 
 
-//!needed data to be exported from modal analysis
-struct ModalData{
-  TPZAutoPointer<TPZCompMesh> cmesh_mf;
-  TPZAutoPointer<TPZCompMesh> cmesh_hcurl;
-  TPZAutoPointer<TPZCompMesh> cmesh_h1;
-  TPZVec<CSTATE> eigenvalues;
-};
 
 //!needed data to be exported from linear simulations
 struct ScattData{
@@ -136,12 +135,6 @@ struct ScattData{
 };
 
 
-//!needed data from modal analysis to create waveguide port bc
-struct WpbcData{
-  TPZAutoPointer<TPZCompMesh> cmesh;
-  TPZFMatrix<CSTATE> wgbc_k;
-  TPZVec<CSTATE> wgbc_f;
-};
 
 //! Reads sim data from file
 SimData ReadSimData(const std::string &dataname);
@@ -193,8 +186,7 @@ ComputeModalAnalysis(
   const int max_k,
   const std::string &suffix);
 
-std::map<int,int> SplitMaterialsNearWpbc(const TPZAutoPointer<TPZCompMesh> &modal_mesh,
-                                         std::set<int> &all_matids);
+
 
 TPZAutoPointer<TPZCompMesh>
 SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
@@ -543,43 +535,18 @@ CreateScattMesh(TPZAutoPointer<TPZGeoMesh> gmesh,
                 const TPZVec<TPZAutoPointer<std::map<int64_t,int64_t>>> &el_map,
                 std::set<int> src_ids);
 
-void ComputeWpbcCoeffs(ModalData & modal_data,
-                       TPZFMatrix<CSTATE> &wgbc_k, TPZVec<CSTATE> &wgbc_f,
-                       const bool positive_z, const TPZVec<CSTATE> &coeff,
-                       const int nthreads);
-
-std::set<int>
-UpdatePhysicalDataSplittedMats(TPZAutoPointer<TPZGeoMesh> &gmesh,
-                               wgma::cmeshtools::PhysicalData& data,
-                               const std::map<int,int> &matid_map,
-                               const std::set<int> &orig_volids,
-                               const int dim);
 
 
-REAL RestrictDofsAndSolve(TPZAutoPointer<TPZCompMesh> scatt_mesh,
-                          WpbcData& src_data,
-                          WpbcData& match_data,
-                          const int nmodes_src,
-                          const int nmodes_match,
-                          const std::set<int> &mats_near_wpbc,
-                          const SimData &simdata,
-                          TPZFMatrix<CSTATE> &sol_vec,
-                          int64_t &refl_pos,
-                          int64_t &trans_pos,
-                          const std::set<int> & polarisation_sources);
 
-void CreateElementGroups(TPZCompMesh *cmesh,const std::set<int> &mat_ids);
 
-void AddWaveguidePortContribution(wgma::scattering::Analysis &scatt_an, 
-                                  const int64_t indep_con_id,
-                                  const int nm,
-                                  const TPZFMatrix<CSTATE> &wgbc_k,
-                                  const TPZVec<CSTATE> &wgbc_f);
 
-void SetupPrecond(wgma::scattering::Analysis &scatt_an,
-                  const std::set<int64_t> &indep_cons,
-                  const REAL tol,
-                  int from_current);
+
+
+
+
+
+
+
 
 //! Reads sim data from file
 SimData ReadSimData(const std::string &dataname){
@@ -1261,72 +1228,7 @@ void TransformModes(wgma::wganalysis::Wgma2D& an)
   an.LoadAllSolutions();
 }
 
-std::map<int,int> SplitMaterialsNearWpbc(const TPZAutoPointer<TPZCompMesh> &modal_mesh,
-                                         std::set<int> &all_matids){
-  //auxiliary function to create a unique matid
-  auto FindFreeMatId = [](const std::set<int> &mat_ids) -> int{
-    //sets are always sorted, so we know it is the minimum value
-    const int minval = * mat_ids.begin();
-    const int maxval = * (mat_ids.end()--);
-    for(int i = minval; i < maxval; i++){
-      if(mat_ids.count(i)==0){
-        return i;
-      }
-    }
-    return maxval+1;
-  };
-  
-  //first we get all the 2d materials from the modal analysis
-  std::set<int> modalmats;
-  const int modaldim = modal_mesh->Dimension();
-  for(auto [id,mat] : modal_mesh->MaterialVec()){
-    if(mat->Dimension() == modaldim){
-      modalmats.insert(id);
-    }
-  }
-  
-  auto gmesh = modal_mesh->Reference();
 
-
-  //original mat id -> new mat id
-  std::map<int,int> matid_map;
-  std::set<int> new_ids;
-  
-  
-  for(auto gel_2d : gmesh->ElementVec()){
-    if(gel_2d->Dimension()!=modaldim){continue;}
-    const int modalid = gel_2d->MaterialId();
-    if(modalmats.find(modalid)==modalmats.end()){continue;}
-    //now we know it is a modal element
-    const int nsides = gel_2d->NSides();
-    const int nnodes = gel_2d->NCornerNodes();
-    for(int is = nnodes; is < nsides; is++){
-      TPZGeoElSide gelside(gel_2d,is);
-      TPZGeoElSide neigh = gelside.Neighbour();
-      while(neigh!=gelside){
-        auto gel_3d = neigh.Element();
-        if(gel_3d && gel_3d->Dimension()==modaldim+1){
-          const int matid = gel_3d->MaterialId();
-          if(new_ids.find(matid) == new_ids.end()){
-            if(matid_map.find(matid) == matid_map.end()){
-              //we need to insert it into the map
-              const int new_id = FindFreeMatId(all_matids);
-              //it is no longer free
-              all_matids.insert(new_id);
-              new_ids.insert(new_id);
-              matid_map[matid]=new_id;
-            }
-            //already in the map
-            const int new_id = matid_map.at(matid);
-            gel_3d->SetMaterialId(new_id);
-          }
-        }
-        neigh=neigh.Neighbour();
-      }
-    }
-  }
-  return matid_map;
-}
 void AdjustPOrder(TPZAutoPointer<TPZCompMesh> scatt_mesh,
                   const TPZVec<std::map<std::string, int>> &gmshmats,
                   const std::map<std::string,int> &p_regions);
@@ -1339,7 +1241,7 @@ void AdjustBlendEls(TPZAutoPointer<TPZCompMesh> scatt_mesh);
 
 void AdjustMemoryPts(TPZAutoPointer<TPZCompMesh> scatt_mesh);
 
-void CondenseElsKeepMatrix(TPZCompMesh *cmesh, std::set<int> mat_keep_matrix = {});
+
 
 void LoadPolarisationSource(TPZAutoPointer<TPZCompMesh> scatt_mesh,
                             TPZAutoPointer<TPZCompMesh> pump_mesh,
@@ -1434,13 +1336,8 @@ SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
     //now we need to adjust any material with memory
     AdjustMemoryPts(scatt_mesh_wpbc);
 
-    //not working for now
-    CondenseElsKeepMatrix(scatt_mesh_wpbc.operator->(), {});
-    // CondenseElsKeepMatrix(scatt_mesh_wpbc.operator->(), polarisation_mats);
+    //condensation is done in RestrictDofsAndSolve, after restricting the dofs
   }
-  const std::string scatt_file = simdata.prefix+"_scatt";
-  auto vtk = TPZVTKGenerator(scatt_mesh_wpbc, fvars_3d, scatt_file, simdata.vtk_res,3,true);
-  vtk.SetNThreads(simdata.n_threads);
   
 
   
@@ -1451,9 +1348,9 @@ SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
   {
     TPZSimpleTimer timer("wpbc coeffs");
     src_data.cmesh = src_an->cmesh_hcurl;
-    ComputeWpbcCoeffs(src_an,  src_data.wgbc_k,
-                      src_data.wgbc_f, false, src_coeffs,
-                      simdata.n_threads);
+    wgma::scattering::ComputeWpbcCoeffs(*src_an,  src_data.wgbc_k,
+                                        src_data.wgbc_f, src_coeffs,
+                                        simdata.n_threads);
 
     //only hcurl mesh is needed from now on, we can delete the  analysis object
     {
@@ -1467,9 +1364,9 @@ SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
     
     if(match_an){
       match_data.cmesh = match_an->cmesh_hcurl;
-      ComputeWpbcCoeffs(match_an, match_data.wgbc_k,
-                      match_data.wgbc_f,true, {},
-                      simdata.n_threads);
+      wgma::scattering::ComputeWpbcCoeffs(*match_an, match_data.wgbc_k,
+                                          match_data.wgbc_f, {},
+                                          simdata.n_threads);
       auto h1mesh = match_an->cmesh_h1;
       auto mfmesh = match_an->cmesh_mf;
       wgma::cmeshtools::RemovePeriodicity(h1mesh);
@@ -1523,15 +1420,27 @@ SolveScattering(TPZAutoPointer<TPZGeoMesh> gmesh,
   int64_t refl_pos{-1},trans_pos{-1};
 
   
+  wgma::scattering::WpbcSolverOptions opts;
+  opts.n_threads = simdata.n_threads;
+  opts.direct_solver = simdata.direct_solver;
+  opts.solver_tol = simdata.solver_tol;
+  opts.filter_bnd_eqs = simdata.filter_bnd_eqs;
+  //volumetric polarisation source
+  opts.compute_rhs = true;
+  //to keep the element matrices of the polarisation materials:
+  // opts.condense_func = [&polarisation_mats](TPZCompMesh *cmesh){
+  //   CondenseElsKeepMatrix(cmesh, polarisation_mats);};
   const REAL computed_res =
-    RestrictDofsAndSolve(scatt_mesh_wpbc, src_data, match_data,
-                         nmodes_left,nmodes_right,
-                         mats_near_wpbc,simdata,
-                         last_sol,
-                         refl_pos,
-                         trans_pos,
-                         polarisation_mats
-                         );
+    wgma::scattering::RestrictDofsAndSolve(scatt_mesh_wpbc, src_data, match_data,
+                                           nmodes_left,nmodes_right,
+                                           mats_near_wpbc, opts,
+                                           last_sol,
+                                           refl_pos,
+                                           trans_pos);
+  //condensed elements now exist: vtk generator is created afterwards
+  const std::string scatt_file = simdata.prefix+"_scatt";
+  auto vtk = TPZVTKGenerator(scatt_mesh_wpbc, fvars_3d, scatt_file, simdata.vtk_res,3,true);
+  vtk.SetNThreads(simdata.n_threads);
   //plot
   if(simdata.export_vtk_scatt){vtk.Do();}
   //get reflection and transmission
@@ -1852,40 +1761,7 @@ void AdjustMemoryPts(TPZAutoPointer<TPZCompMesh> scatt_mesh){
   }
 }
 
-void CondenseElsKeepMatrix(TPZCompMesh *cmesh, std::set<int> mat_keep_matrix){
-  //we avoid iterating over the newly inserted elements
-  int64_t nel = cmesh->NElements();
-    
-  for (int64_t el=0; el<nel; el++) {
-    TPZCompEl *cel = cmesh->Element(el);
-    if (!cel) {
-      continue;
-    }
-    int nc = cel->NConnects();
-    int ic;
-    for (ic=0; ic<nc; ic++) {
-      TPZConnect &c = cel->Connect(ic);
-      if (c.HasDependency() || c.NElConnected() > 1) {
-        continue;
-      }
-      break;
-    }
-    bool cancondense = (ic != nc);
-    if(cancondense)
-    {
-      auto matid = cel->Material()->Id();
-      
-      if(mat_keep_matrix.count(matid) == 0){
-        new TPZCondensedCompElT<CSTATE>(cel, false);
-      }else{
-        new TPZCondensedCompElT<CSTATE>(cel, true);
-      }
-    }
-        
-  }
 
-  cmesh->CleanUpUnconnectedNodes();
-}
 
 void LoadPolarisationSource(TPZAutoPointer<TPZCompMesh> scatt_mesh,
                             TPZAutoPointer<TPZCompMesh> pump_mesh,
@@ -2158,445 +2034,17 @@ CreateScattMesh(TPZAutoPointer<TPZGeoMesh> gmesh,
   return cmesh;
 }
 
-std::set<int> UpdatePhysicalDataSplittedMats(TPZAutoPointer<TPZGeoMesh> &gmesh,
-                                             wgma::cmeshtools::PhysicalData& data,
-                                             const std::map<int,int> &matid_map,
-                                             const std::set<int> &orig_volids,
-                                             const int dim){
-
-  std::set<int> mats_not_found;
-  std::set<int> mats_found;
-  std::set<int> volids = orig_volids;
-  //first we need to find all the volumetric materials
-  for(auto [new_id,old_id] : matid_map){
-    bool found{false};
-    for(auto [vol_id,er,ur] :data.matinfovec){
-      if(vol_id == old_id){
-        found=true;
-        mats_found.insert(new_id);
-        volids.insert(new_id);
-        data.matinfovec.push_back({new_id,er,ur});
-        break;
-      }
-    }
-  }
-
-  //now we search for pmls
-  for(auto [new_id,old_id] : matid_map){
-    bool found{false};
-    if(mats_found.find(new_id)!=mats_found.end()){continue;}
-    for(auto &pmldata : data.pmlvec){
-      if(pmldata->ids.find(old_id)!=pmldata->ids.end()){
-        const auto pml_old_ids = pmldata->ids;
-        pmldata->ids.insert(new_id);
-        auto cart_pml = TPZAutoPointerDynamicCast<wgma::pml::cart::data>(pmldata);
-        std::optional<int> neigh_mat_res;
-        if(cart_pml){
-          REAL boundPosX{0}, boundPosY{0}, boundPosZ{0}, dX{0}, dY{0}, dZ{0};
-          wgma::gmeshtools::FindPMLWidth(gmesh, cart_pml->ids, cart_pml->t,
-                                         boundPosX, dX,
-                                         boundPosY, dY,
-                                         boundPosZ, dZ);
-          neigh_mat_res =
-            wgma::gmeshtools::FindCartPMLNeighbourMaterial(gmesh, dim, new_id, volids,
-                                                           boundPosX,boundPosY,boundPosZ);
-        }else{
-          auto cyl_pml = TPZAutoPointerDynamicCast<wgma::pml::cyl::data>(pmldata);
-          if(!cyl_pml){
-            DebugStop();
-          }
-          REAL rMin{0}, rMax{0}, boundPosZ{0}, dZ{0};
-          wgma::gmeshtools::FindPMLWidth(gmesh, cyl_pml->ids, cyl_pml->t,
-                                         rMin, rMax,
-                                         boundPosZ, dZ);
-          neigh_mat_res =
-            wgma::gmeshtools::FindCylPMLNeighbourMaterial(gmesh, dim, new_id, volids, rMin, boundPosZ);
-            
-        }
-        //i hope we found it...
-        if(neigh_mat_res.has_value()==false){
-          std::cout<<"Could not find neighbour of material "<<old_id<<" new id "<<new_id<<std::endl;
-          DebugStop();
-        }
-        const int neigh_id = neigh_mat_res.value();
-        pmldata->neigh[new_id] = neigh_id;
-        for(auto id : pml_old_ids){
-          pmldata->neigh[id] = neigh_id;
-        }
-        mats_found.insert(new_id);
-        found=true;
-        break;
-      }
-    }
-    if(!found){ mats_not_found.insert(old_id);}
-  }
-  if(mats_not_found.size()){
-    std::cout<<__PRETTY_FUNCTION__
-             <<"\nCould not find the following mats:\n";
-    for(auto m : mats_not_found){std::cout<<m<<' ';}
-    std::cout<<"\nso they were skipped."<<std::endl;
-  }
-  return mats_found;
-}
-
-void ComputeWpbcCoeffs(ModalData& an,
-                       TPZFMatrix<CSTATE> &wgbc_k, TPZVec<CSTATE> &wgbc_f,
-                       const bool positive_z, const TPZVec<CSTATE> &coeff,
-                       const int nthreads){
-  auto mesh = an.cmesh_mf;
-
-  TPZFMatrix<CSTATE>& sol_orig = mesh->Solution();
-  const int neq = sol_orig.Rows();
-  const int nsol = sol_orig.Cols();
-  
-  wgma::post::WaveguidePortBC<wgma::post::MultiphysicsIntegrator,1> wgbc(mesh);
-  wgbc.SetNThreads(nthreads);
-  TPZManVector<CSTATE,1000> betavec = an.eigenvalues;
-  if(coeff.size()){
-    wgbc.SetSrcCoeff(coeff);
-  }
-  wgbc.SetBeta(betavec);
-  wgbc.ComputeContribution();
-  wgbc.GetContribution(wgbc_k,wgbc_f);
-}
-
-REAL RestrictDofsAndSolve(TPZAutoPointer<TPZCompMesh> scatt_mesh,
-                          WpbcData& src_data,
-                          WpbcData& match_data,
-                          const int nmodes_src,
-                          const int nmodes_match,
-                          const std::set<int> &mats_near_wpbc,
-                          const SimData &simdata,
-                          TPZFMatrix<CSTATE> &sol_vec,
-                          int64_t &refl_pos,
-                          int64_t &trans_pos,
-                          const std::set<int> &polarisation_sources)
-{
-
-  auto gmesh = scatt_mesh->Reference();
-  
-
-  auto match_mesh = match_data.cmesh;
-  auto src_mesh = src_data.cmesh;
-
-  /**
-     no dirichlet connects must be restricted!!
-  **/
-  std::set<int64_t> boundConnects;
-  wgma::cmeshtools::FindDirichletConnects(scatt_mesh, boundConnects);
 
 
 
-  int64_t indep_con_id_match = -1;
-  if(match_mesh){
-    indep_con_id_match =
-      wgma::cmeshtools::RestrictDofs(scatt_mesh, match_mesh, nmodes_match, boundConnects);
-  }
-  
-  const int64_t indep_con_id_src =
-    wgma::cmeshtools::RestrictDofs(scatt_mesh, src_mesh, nmodes_src, boundConnects);
-
-  constexpr bool group{true};
-  if(group){
-    //already calls expandsolution
-    CreateElementGroups(scatt_mesh.operator->(), mats_near_wpbc);
-  }
-  
-  constexpr bool sym{false};
-  //either we solve by iterative method or we send it to pardiso to order, so...
-  constexpr bool optimize_bandwidth{false};
-  auto scatt_an = wgma::scattering::Analysis(scatt_mesh, simdata.n_threads,
-                                             optimize_bandwidth,
-                                             simdata.filter_bnd_eqs,
-                                             sym);
 
 
-  std::cout<<"nmodes on source boundary: "<<nmodes_src<<std::endl;
-  std::cout<<"nmodes on outgoing boundary: "<<nmodes_match<<std::endl;
-
-  // // we precomputed it already
-  // scatt_an.StructMatrix()->SetComputeRhs(false);
-  scatt_an.StructMatrix()->SetComputeRhs(true);
-  auto strmtrx =
-    TPZAutoPointerDynamicCast<TPZSpStructMatrix<CSTATE,
-                                                TPZStructMatrixOMPorTBB<CSTATE>>>(
-                                                  scatt_an.StructMatrix());
-  if(strmtrx){
-    //300 is the number of shape functions in a k4 hexahedron
-    const int maxsz = std::max(nmodes_match,nmodes_src) + 540;
-    const int bufsz = maxsz*maxsz;
-    strmtrx->BufferSizeForUserMatrix(bufsz);
-  }
-  TPZSimpleTimer timer("WPBC:Assemble+solve");
-  {
-    TPZSimpleTimer tassemble("Assemble");
-    if(sol_vec.Rows() > 0){
-      std::cout<<"running with custom init vec"<<std::endl;
-      const auto eqfilt = scatt_an.StructMatrix()->EquationFilter();
-      int64_t neq {0};
-      if(eqfilt.IsActive()){
-        neq = eqfilt.NActiveEquations();
-      }else{
-        neq = scatt_mesh->NEquations();
-      }
-      if(sol_vec.Rows() != neq){
-        sol_vec.Redim(neq,1);
-      }
-      scatt_an.SetInitVecCustom(sol_vec);
-    }
-    std::cout<<"Assembling..."<<std::endl;
-
-    scatt_an.Assemble();
-
-    //not working for now
-    // if(polarisation_sources.size()){
-    //   scatt_an.AssembleRhs(polarisation_sources);
-    // }
-  
-    //for now we unwrap the groups as they seem to interfere with the solving stage
-    if(group){
-      const auto nel = scatt_mesh->ElementVec().NElements();
-      for(auto index = 0; index < nel; index++){
-        auto cel = scatt_mesh->ElementVec()[index];
-        auto group = dynamic_cast<TPZElementGroup*>(cel);
-        if(group){
-          //this call will delete the element groups
-          group->Unwrap();
-          scatt_mesh->ElementVec()[index] = nullptr;
-        }
-      }
-    }
-
-    //now that we have removed the groups we can get a new sparse matrix
-    //with reduced sparsity
-    TPZSimpleTimer transf_mat("New sparse matrix");
-    auto sparse_old =
-      TPZAutoPointerDynamicCast<TPZFYsmpMatrix<CSTATE>>(scatt_an.GetSolver().Matrix());
-    auto sparse_new = 
-      dynamic_cast<TPZFYsmpMatrix<CSTATE>*>(scatt_an.StructMatrix()->Create());
-    int64_t *ia_old,*ja_old,*ia_new,*ja_new;
-    CSTATE *aa_old,*aa_new;
-    sparse_old->GetData(ia_old, ja_old, aa_old);
-    sparse_new->GetData(ia_new, ja_new, aa_new);
-    const auto nr = sparse_old->Rows();
-    for(auto ir = 0; ir < nr; ir++){
-      const auto first_new = ia_new[ir];
-      const auto last_new = ia_new[ir+1];
-      int64_t ij_old = ia_old[ir];
-      for(auto ij = first_new; ij < last_new; ij++){
-        const auto col = ja_new[ij];
-        while(ja_old[ij_old] < col){ij_old++;}
-#ifdef PZDEBUG
-        if(ja_old[ij_old] != col){
-          DebugStop();
-        }
-#endif
-        aa_new[ij] = aa_old[ij_old];
-      }
-    }
-    scatt_an.GetSolver().SetMatrix(sparse_new);
-  }
-
-  {
-    TPZSimpleTimer twpbc("AddWPBC");
-    TPZFMatrix<CSTATE> &rhs = scatt_an.Rhs();
-    auto nrhs = Norm(rhs);
-    //now we must add the waveguide port terms
-    AddWaveguidePortContribution(scatt_an, indep_con_id_src,
-                                 nmodes_src, src_data.wgbc_k, src_data.wgbc_f);
-    if(match_mesh){
-      AddWaveguidePortContribution(scatt_an, indep_con_id_match,
-                                 nmodes_match, match_data.wgbc_k, match_data.wgbc_f);
-    }
-    std::cout<<"RHS norm (before wpbc) is "<<nrhs<<std::endl;
-    nrhs = Norm(rhs);
-    std::cout<<"RHS norm (after wpbc) is  "<<nrhs<<std::endl;
-  }
-  if(!simdata.direct_solver){
-    std::set<int64_t> indices = {indep_con_id_src};
-    if(match_mesh){indices.insert(indep_con_id_match);}
-    int from_current = sol_vec.Rows() > 0 ? 1 : 0;
-    SetupPrecond(scatt_an, indices, simdata.solver_tol, from_current);
-  }
-  TPZSimpleTimer tsolve("Solve");
-  scatt_an.Solve();
-  auto sol = scatt_an.Solution();
-  const auto eqfilt = scatt_an.StructMatrix()->EquationFilter();
-
-  // const auto eqfilt = scatt_an.StructMatrix()->EquationFilter();
-  // auto sol = scatt_an.Solution();
-  // sol.Resize(eqfilt.NEqExpand(),1);
-  
-  if(eqfilt.IsActive()){
-    const auto neq = eqfilt.NActiveEquations();
-    sol_vec.Resize(neq,1);
-    eqfilt.Gather(sol, sol_vec);
-  }else{
-    sol_vec = sol;
-  }
-
-  const auto &block = scatt_mesh->Block();
-  {
-    const auto &indep_con = scatt_mesh->ConnectVec()[indep_con_id_src];
-    const auto seqnum = indep_con.SequenceNumber();
-    refl_pos = block.Position(seqnum);
-  }
-
-  if(match_mesh){
-    const auto &indep_con = scatt_mesh->ConnectVec()[indep_con_id_match];
-    const auto seqnum = indep_con.SequenceNumber();
-    trans_pos = block.Position(seqnum);
-  }else{
-    trans_pos = -1;
-  }
-
-  return scatt_an.GetResidual();
-}
-
-void CreateElementGroups(TPZCompMesh *cmesh,const std::set<int> &mat_ids){
-
-  cmesh->LoadReferences();
-  auto gmesh = cmesh->Reference();
-  std::set<int64_t> already_grouped;
-  int ngroups{0};
-  int biggest_group{-1};
-  for(auto el : cmesh->ElementVec()){
-    auto grp = dynamic_cast<TPZElementGroup*>(el);
-    if(!el || !el->HasMaterial(mat_ids) || grp){continue;}
-    const auto gel = el->Reference();
-    const auto matid = gel->MaterialId();
-    const auto first_edge = gel->NCornerNodes();
-    const auto last_edge = first_edge+gel->NSides(1);
-    //we dont use set to avoid dynamic mem alloc
-    //so we must remove duplicates afterwards
-    TPZManVector<TPZCompEl*,200> group_candidate;
-    //every face neighbour is also an edge neighbour
-    for(auto edge = first_edge; edge < last_edge; edge++){
-      TPZGeoElSide gelside(gel,edge);
-      TPZGeoElSide neighside = gelside.Neighbour();
-      while(neighside!=gelside){
-        auto gel_neigh = neighside.Element();          
-        if(gel_neigh && gel_neigh->MaterialId() == matid){
-          auto neigh = gel_neigh->Reference();
-          if(neigh && neigh->Mesh() == cmesh){
-            const auto n_index = neigh->Index();
-            if(already_grouped.find(n_index)==already_grouped.end()){
-              //maybe we are dealing with condensed elements?
-              auto real_neigh = cmesh->ElementVec()[n_index];
-              group_candidate.push_back(real_neigh);
-            }
-          }
-        }
-        neighside=neighside.Neighbour();
-      }
-    }
-    group_candidate.push_back(el);
-    //sort and remove duplicates
-    RemoveDuplicates(group_candidate);
-    const auto nel_in_group = group_candidate.size();
-    if(nel_in_group>1){
-      auto elgroup = new TPZElementGroup(*cmesh);
-      for(auto elg : group_candidate){
-        elgroup->AddElement(elg);
-        already_grouped.insert(elg->Index());
-      }
-      ngroups++;
-      if(biggest_group < nel_in_group ){
-        biggest_group = nel_in_group;
-      }
-    }
-  }
-  
-  if(ngroups){
-    std::cout<<"Created "<<ngroups<<" groups, biggest one: "<<biggest_group<<std::endl;
-  }
-  cmesh->ExpandSolution();
-}
-
-void AddWaveguidePortContribution(wgma::scattering::Analysis &scatt_an, 
-                                  const int64_t indep_con_id,
-                                  const int nm,
-                                  const TPZFMatrix<CSTATE> &wgbc_k,
-                                  const TPZVec<CSTATE> &wgbc_f)
-{
-  auto mat = scatt_an.GetSolver().Matrix();
-  TPZFMatrix<CSTATE>& fvec = scatt_an.Rhs();
-  auto scatt_mesh = scatt_an.GetMesh();
-  const auto &indep_con = scatt_mesh->ConnectVec()[indep_con_id];
-  const auto &block = scatt_mesh->Block();
-  const auto seqnum = indep_con.SequenceNumber();
-  const auto pos_orig = block.Position(seqnum);
-  const auto sz = block.Size(seqnum);
-  if(sz!=nm){DebugStop();}
-
-  int64_t pos_filt{-1};
-  {
-    TPZManVector<int64_t,1> posvec_orig(1,pos_orig), posvec_filt(1,pos_orig);
-    scatt_an.StructMatrix()->EquationFilter().Filter(posvec_orig, posvec_filt);
-    pos_filt = posvec_filt[0];
-    //they are sequential
-  }
 
 
-  TPZManVector<int64_t,600> src_index(nm,0), dest_index(nm,0);
-  std::iota(src_index.begin(),src_index.end(),0);
-  std::iota(dest_index.begin(),dest_index.end(),pos_orig);
 
-  
-  TPZFMatrix<CSTATE> dummy_rhs(nm,1,const_cast<CSTATE*>(wgbc_f.begin()),nm);
-  fvec.AddFel(dummy_rhs,src_index,dest_index);
-  
-  std::iota(dest_index.begin(),dest_index.end(),pos_filt);
-  mat->AddKel(const_cast<TPZFMatrix<CSTATE>&>(wgbc_k),src_index,dest_index);
-}
 
-void SetupPrecond(wgma::scattering::Analysis &scatt_an,
-                  const std::set<int64_t> &indep_cons,
-                  const REAL tol,
-                  int from_current) {
-  TPZSimpleTimer solve("SetupPrecond");
-      
-  auto &solver = dynamic_cast<TPZStepSolver<CSTATE>&>(scatt_an.GetSolver());
 
-  TPZAutoPointer<TPZMatrixSolver<CSTATE>> precond;
-  {
-    const auto &eqfilt = scatt_an.StructMatrix()->EquationFilter();
-    auto scatt_cmesh = scatt_an.GetMesh();
-    //we must filter out the dirichlet BCs
-    std::set<int> bnd_ids;
-    {
-      for(auto [id,mat] : scatt_cmesh->MaterialVec()){
-        auto *bnd = dynamic_cast<TPZBndCond *>(mat);
-        if(bnd && bnd->Type()==0){
-          bnd_ids.insert(id);
-        }
-      }
-    }
-    
-    TPZVec<int64_t> eqgraph, eqgraphindex;
-    wgma::precond::CreateZaglBlocks(scatt_cmesh,bnd_ids, eqfilt, eqgraph,eqgraphindex,
-                                    indep_cons);
 
-    TPZVec<int> colors(eqgraphindex.size()-1,0);
-    auto mat = scatt_an.GetSolver().Matrix();
-    const int numc =
-      wgma::precond::ColorEqGraph(eqgraph,eqgraphindex,
-                                  *mat,eqfilt.NActiveEquations(),colors);
-
-    std::cout<<"created "<<eqgraphindex.size()-1
-             <<" blocks split into "
-             <<numc<<" colors"<<std::endl;
-    TPZVec<int64_t> sparse_blocks = {0};
-    precond = new wgma::precond::BlockPrecond(mat,
-                                              std::move(eqgraph),
-                                              std::move(eqgraphindex),
-                                              colors, numc,
-                                              sparse_blocks);
-  }
-  const int64_t n_iter = {300};
-  const int n_vecs = {30};
-  solver.SetGMRES(n_iter, n_vecs, *precond, tol, from_current);
-}
 
   
 void FindPeriodicBoundaries(const TPZVec<std::map<std::string, int>> &gmshmats,
