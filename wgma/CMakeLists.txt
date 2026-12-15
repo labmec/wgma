@@ -23,6 +23,7 @@ set(headers
   include/precond.hpp
   include/util.hpp
   include/json_util.hpp
+  include/wpbc.hpp
   include/post/eldata.hpp
   include/post/integrator.hpp
   include/post/solutionnorm.hpp
@@ -57,6 +58,7 @@ set(sources
   src/slepcepshandler.cpp
   src/precond.cpp
   src/util.cpp
+  src/wpbc.cpp
   src/post/integrator.cpp
   src/post/solutionnorm.cpp
   src/post/waveguideportbc.cpp
