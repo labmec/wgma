@@ -1,0 +1,22 @@
+{
+  "meshfile": "meshes/rect_wg.msh",
+  "prefix": "res_test/rect_wg",
+  "wl_vec": [
+    1.0
+  ],
+  "ref_index_map": {
+    "air": 1.0
+  },
+  "bcs": {
+    "bound": "PEC"
+  },
+  "porder": 3,
+  "n_eigen": 7,
+  "target_neff": 1.0,
+  "sorting": "TargetRealPart",
+  "use_slepc": false,
+  "filter_bnd_eqs": true,
+  "optimize_bandwidth": true,
+  "export_vtk": false,
+  "n_threads": 4
+}

@@ -1,0 +1,44 @@
+{
+  "meshfile": "meshes/slab_metasurface.msh",
+  "prefix": "res_test/slab",
+  "wl_vec": [
+    1.0,
+    1.1
+  ],
+  "ref_index_map": {
+    "air": 1.0,
+    "slab": 2.0,
+    "sub": 1.5
+  },
+  "mats_3d": [
+    "air",
+    "slab",
+    "sub"
+  ],
+  "mats_port_in": [
+    "air_port_in"
+  ],
+  "mats_port_out": [
+    "sub_port_out"
+  ],
+  "modal_port_in": false,
+  "modal_port_out": false,
+  "scale": 0.15915494309189535,
+  "porder": 3,
+  "source_coeffs": [
+    [
+      0,
+      1.0
+    ]
+  ],
+  "max_k_in": 1,
+  "max_k_out": 1,
+  "direct_solver": false,
+  "solver_tol": 1e-07,
+  "filter_bnd_eqs": true,
+  "optimize_bandwidth": true,
+  "print_gmesh": false,
+  "export_vtk_modes": false,
+  "export_vtk_scatt": false,
+  "n_threads": 4
+}

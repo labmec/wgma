@@ -1,0 +1,26 @@
+{
+  "meshfile": "meshes/stepfiber.msh",
+  "curved_els": true,
+  "prefix": "res_test/stepfiber",
+  "wl_vec": [
+    1.55
+  ],
+  "ref_index_map": {
+    "core": 1.4457,
+    "cladding": 1.4378
+  },
+  "bcs": {
+    "modal_bnd": "PEC"
+  },
+  "pml_alpha_x": 0.04,
+  "pml_alpha_y": 0.04,
+  "porder": 2,
+  "n_eigen": 4,
+  "target_neff": 1.4457,
+  "sorting": "TargetRealPart",
+  "use_slepc": false,
+  "filter_bnd_eqs": true,
+  "optimize_bandwidth": true,
+  "export_vtk": false,
+  "n_threads": 4
+}

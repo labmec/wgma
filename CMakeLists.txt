@@ -31,6 +31,12 @@ if(USING_SLEPC)
 endif()
 
 
+option(WGMA_BUILD_TESTS "Build the regression tests" OFF)
+if(WGMA_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
+
 #might be useful for debugging
 #remember to call pzutils::SetNumThreadsLocalMKL(0) as well
 option(WGMA_SERIAL "Whether to run wgma in serial mode" OFF)
