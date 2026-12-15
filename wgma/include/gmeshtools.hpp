@@ -13,6 +13,11 @@ struct SPZPeriodicData;
 
 namespace wgma::gmeshtools{
 
+  //! map of periodic elements (dependent -> independent), one per periodic pair
+  using PeriodicEls = TPZVec<TPZAutoPointer<std::map<int64_t,int64_t>>>;
+  //! (name, matid) of all regions, indexed by dimension
+  using GmshMats = TPZVec<std::map<std::string, int>>;
+
   enum class ElType {Tri, Quad};
   //! Prints a geometric mesh in .txt and .vtk format
   void PrintGeoMesh(TPZAutoPointer<TPZGeoMesh>& gmesh, std::string filename, bool txt_too=true);
@@ -339,6 +344,28 @@ void DirectionalRefinement(TPZAutoPointer<TPZGeoMesh>& gmesh,
                            const TPZVec<std::pair<int,int>> &desired_mats,
                            const TPZAutoPointer<SPZPeriodicData> &data,
                            TPZVec<TPZAutoPointer<std::map<int64_t,int64_t>>> &periodic_els);
+
+  //! Reads .msh file and, if present, the map of periodic elements
+  TPZAutoPointer<TPZGeoMesh>
+  ReadMeshWithPeriodicity(const std::string &meshfile, const REAL scale,
+                          GmshMats &gmshmats, PeriodicEls &periodic_els);
+  //! Directional refinement towards the given regions (name -> number of steps)
+  void RefineRegions(TPZAutoPointer<TPZGeoMesh> &gmesh,
+                     const GmshMats &gmshmats,
+                     const std::map<std::string,int> &refine_regions);
+  //! Replace elements for curved elements using <mesh>_{arc,cyl,sphere,torus}data.csv
+  void ReplaceForCurvedEls(const std::string &meshfile,
+                           TPZAutoPointer<TPZGeoMesh> &gmesh,
+                           const REAL scale);
+  //! Finds a region of dimension dim whose name matches pattern (and is not in found_bcs)
+  std::string CheckForBoundary(const GmshMats &gmshmats, const int dim,
+                               const std::string &pattern,
+                               const TPZVec<std::string> &found_bcs);
+  //! Finds periodic boundaries named <suffix>_periodic_<pt1> (indep) and _<pt2> (dep)
+  void FindPeriodicBoundaries(const GmshMats &gmshmats, const int dim,
+                              const std::string &suffix,
+                              const std::string &pt1, const std::string &pt2,
+                              std::string &s_dep, std::string &s_indep);
 };
 
 #endif /* _GMESHTOOLS_HPP_ */

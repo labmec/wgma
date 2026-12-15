@@ -13,6 +13,7 @@
 #include <tpzchangeel.h>
 #include <TPZParallelUtils.h>
 #include <fstream>
+#include <regex>
 
 void wgma::gmeshtools::PrintGeoMesh(TPZAutoPointer<TPZGeoMesh>& gmesh,
                                     std::string filename, bool txt_too)
@@ -1454,4 +1455,190 @@ void CheckCylMap(TPZGeoEl *cyl, const TPZVec<REAL> &axis,
     delete intrule;
   }
     
+}
+
+TPZAutoPointer<TPZGeoMesh>
+wgma::gmeshtools::ReadMeshWithPeriodicity(const std::string &meshfile, const REAL scale,
+                                          GmshMats &gmshmats, PeriodicEls &periodic_els)
+{
+  constexpr bool verbosity_lvl{false};
+  TPZAutoPointer<SPZPeriodicData> periodic_data{nullptr};
+  auto gmesh = wgma::gmeshtools::ReadPeriodicGmshMesh(meshfile, scale, gmshmats,
+                                                      periodic_data, verbosity_lvl);
+  periodic_els.Resize(0);
+  if(periodic_data){
+    TPZVec<std::pair<int,int>> desired_mats;
+    const auto np = periodic_data->dep_mat_ids.size();
+    for(auto i = 0; i < np; i++){
+      desired_mats.push_back({periodic_data->dep_mat_ids[i],
+                              periodic_data->indep_mat_ids[i]});
+    }
+    wgma::gmeshtools::GetPeriodicElements(gmesh.operator->(), desired_mats,
+                                          periodic_data, periodic_els);
+  }
+  return gmesh;
+}
+
+void
+wgma::gmeshtools::RefineRegions(TPZAutoPointer<TPZGeoMesh> &gmesh,
+                                const GmshMats &gmshmats,
+                                const std::map<std::string,int> &refine_regions)
+{
+  //regions arranged by dimension (refinement is done from lower dimensions)
+  TPZVec<std::map<std::string,int>> arranged_mats(4,{});
+  for(auto [name,nref] : refine_regions){
+    bool found{false};
+    for(int idim = 0; idim < 4 && !found; idim++){
+      const auto it = gmshmats[idim].find(name);
+      if(it != gmshmats[idim].end()){
+        arranged_mats[idim].insert(*it);
+        found = true;
+      }
+    }
+    if(!found){
+      std::cout<<"Could not find refinement target "<<name<<std::endl;
+    }
+  }
+  for(auto allmats : arranged_mats){
+    for(auto [name,matid] : allmats){
+      const auto nref = refine_regions.at(name);
+      if(nref > 0){
+        std::cout<<"Refining around "<<name<<" with id "<<matid
+                 <<" "<<nref<<" times "<<std::endl;
+        wgma::gmeshtools::DirectionalRefinement(gmesh,{matid},nref);
+      }
+    }
+  }
+}
+
+void
+wgma::gmeshtools::ReplaceForCurvedEls(const std::string &meshfile,
+                                      TPZAutoPointer<TPZGeoMesh> &gmesh,
+                                      const REAL scale)
+{
+  auto getNextLineAndSplitIntoTokens =
+    [](std::istream &str) -> std::vector<std::string> {
+    std::vector<std::string> result;
+    std::string line;
+    std::getline(str, line);
+    std::stringstream lineStream(line);
+    std::string cell;
+    while (std::getline(lineStream, cell, ',')) {
+      result.push_back(cell);
+    }
+    // This checks for a trailing comma with no data after it.
+    if (!lineStream && cell.empty()) {
+      result.push_back("");
+    }
+    return result;
+  };
+  //reads all lines with exactly ncols columns (after the header)
+  auto ReadRows = [&](const std::string &file, const size_t ncols){
+    std::vector<std::vector<std::string>> rows;
+    std::ifstream read(file);
+    if (!read) {
+      std::cout << "Couldn't find the file " << file << std::endl;
+      return rows;
+    }
+    auto line = getNextLineAndSplitIntoTokens(read); // header
+    line = getNextLineAndSplitIntoTokens(read);
+    while (line.size() == ncols) {
+      rows.push_back(line);
+      line = getNextLineAndSplitIntoTokens(read);
+    }
+    return rows;
+  };
+
+  //let us remove the .msh extension
+  const std::string file_prefix = meshfile.substr(0, meshfile.length() - 4);
+  const auto factor = 1./scale;
+
+  TPZVec<wgma::gmeshtools::ArcData> arcs;
+  // xc, yc, zc, r, matid
+  for(const auto &l : ReadRows(file_prefix + "_arcdata.csv", 5)){
+    wgma::gmeshtools::ArcData arc;
+    arc.m_xc = std::stod(l[0]) * factor;
+    arc.m_yc = std::stod(l[1]) * factor;
+    arc.m_zc = std::stod(l[2]) * factor;
+    arc.m_radius = std::stod(l[3]) * factor;
+    arc.m_matid = std::stoi(l[4]);
+    arcs.push_back(arc);
+  }
+  TPZVec<wgma::gmeshtools::CylinderData> cyls;
+  // xc, yc, zc, xaxis, yaxis, zaxis, r, matid
+  for(const auto &l : ReadRows(file_prefix + "_cyldata.csv", 8)){
+    wgma::gmeshtools::CylinderData cyl;
+    cyl.m_xc = std::stod(l[0]) * factor;
+    cyl.m_yc = std::stod(l[1]) * factor;
+    cyl.m_zc = std::stod(l[2]) * factor;
+    cyl.m_xaxis = std::stod(l[3]) * factor;
+    cyl.m_yaxis = std::stod(l[4]) * factor;
+    cyl.m_zaxis = std::stod(l[5]) * factor;
+    cyl.m_radius = std::stod(l[6]) * factor;
+    cyl.m_matid = std::stoi(l[7]);
+    cyls.push_back(cyl);
+  }
+  TPZVec<wgma::gmeshtools::SphereData> spheres;
+  // xc, yc, zc, r, matid
+  for(const auto &l : ReadRows(file_prefix + "_spheredata.csv", 5)){
+    wgma::gmeshtools::SphereData sphere;
+    sphere.m_xc = std::stod(l[0]) * factor;
+    sphere.m_yc = std::stod(l[1]) * factor;
+    sphere.m_zc = std::stod(l[2]) * factor;
+    sphere.m_radius = std::stod(l[3]) * factor;
+    sphere.m_matid = std::stoi(l[4]);
+    spheres.push_back(sphere);
+  }
+  TPZVec<wgma::gmeshtools::TorusData> toruses;
+  // xc, yc, zc, r_small, r_large, matid
+  for(const auto &l : ReadRows(file_prefix + "_torusdata.csv", 6)){
+    wgma::gmeshtools::TorusData torus;
+    torus.m_xc = std::stod(l[0]) * factor;
+    torus.m_yc = std::stod(l[1]) * factor;
+    torus.m_zc = std::stod(l[2]) * factor;
+    torus.m_r_small = std::stod(l[3]) * factor;
+    torus.m_r_large = std::stod(l[4]) * factor;
+    torus.m_matid = std::stoi(l[5]);
+    toruses.push_back(torus);
+  }
+
+  wgma::gmeshtools::SetExactArcRepresentation(gmesh, arcs, false);
+  wgma::gmeshtools::SetExactCylinderRepresentation(gmesh, cyls, false);
+  wgma::gmeshtools::SetExactSphereRepresentation(gmesh, spheres, false);
+  wgma::gmeshtools::SetExactTorusRepresentation(gmesh, toruses, false);
+  wgma::gmeshtools::ReplaceNeighsWithBlend(*gmesh);
+}
+
+std::string
+wgma::gmeshtools::CheckForBoundary(const GmshMats &gmshmats, const int dim,
+                                   const std::string &pattern,
+                                   const TPZVec<std::string> &found_bcs){
+  const auto rx = std::regex{pattern, std::regex_constants::icase};
+  for(auto &[name,id] : gmshmats[dim]){
+    if(std::find(found_bcs.begin(), found_bcs.end(), name) == found_bcs.end()){
+      if(std::regex_search(name,rx)){return name;}
+    }
+  }
+  return "";
+}
+
+void
+wgma::gmeshtools::FindPeriodicBoundaries(const GmshMats &gmshmats, const int dim,
+                                         const std::string &suffix,
+                                         const std::string &pt1, const std::string &pt2,
+                                         std::string &s_dep, std::string &s_indep){
+  const TPZVec<std::string> found_bcs = {};
+  const std::string pattern_1 = suffix+"_periodic_"+pt1;
+  const auto indepname = CheckForBoundary(gmshmats, dim, pattern_1, found_bcs);
+  if(indepname.size() == 0){return;}
+  const std::string pattern_2 = suffix+"_periodic_"+pt2;
+  const auto depname = CheckForBoundary(gmshmats, dim, pattern_2, found_bcs);
+  if(depname.size() == 0){
+    PZError<<"ERROR:\nFound periodic boundary "<<indepname
+           <<" but did not find corresponding "<<pattern_2
+           <<"\nAborting.."<<std::endl;
+    DebugStop();
+  }
+  s_dep = depname;
+  s_indep = indepname;
 }
