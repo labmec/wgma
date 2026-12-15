@@ -1,25 +1,22 @@
-add_pz_target(
-  NAME wr90
-  SOURCES wr90.cpp)
-target_link_libraries(wr90 PUBLIC wgma)
+list(APPEND modal_2d_files
+  meshes/stepfiber.msh meshes/stepfiber_arcdata.csv
+  meshes/ecf.msh meshes/ecf_arcdata.csv
+  meshes/ribWG.msh
+  case_ribwg.json
+  case_stepfiber.json
+  case_ecf.json)
 
 add_pz_target(
-  NAME stepfiber
-  SOURCES stepfiber.cpp
-  FILES meshes/stepfiber.msh meshes/stepfiber_circdata.csv
+  NAME modal_2d
+  SOURCES modal_2d.cpp
+  FILES ${modal_2d_files}
 )
-target_link_libraries(stepfiber PUBLIC wgma)
-
-add_pz_target(
-  NAME ribwg
-  SOURCES ribwg.cpp
-  FILES meshes/ribWG.msh)
-target_link_libraries(ribwg PUBLIC wgma)
+target_link_libraries(modal_2d PUBLIC wgma)
 
 add_pz_target(
   NAME ecf
   SOURCES ecf.cpp
-  FILES meshes/ecf.msh meshes/ecf_closed.msh)
+  FILES meshes/ecf.msh)
 target_link_libraries(ecf PUBLIC wgma)
 
 add_pz_target(

@@ -1,0 +1,28 @@
+{
+  "meshfile": "meshes/ecf.msh",
+  "curved_els": true,
+  "prefix": "res_ecf/ecf",
+  "wl_vec": [
+    5e-07
+  ],
+  "ref_index_map": {
+    "air": 1.0,
+    "core": 1.45
+  },
+  "bcs": {
+    "bound": "PEC"
+  },
+  "pml_alpha_x": 0.02,
+  "pml_alpha_y": 0.02,
+  "porder": 1,
+  "n_eigen": 10,
+  "target_neff": 1.45,
+  "sorting": "RealAscending",
+  "use_slepc": true,
+  "eigen_verbose":true,
+  "filter_bnd_eqs": true,
+  "optimize_bandwidth": true,
+  "print_gmesh": false,
+  "export_vtk": true,
+  "vtk_res": 1
+}

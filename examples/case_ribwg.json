@@ -1,0 +1,35 @@
+{
+  "meshfile": "meshes/ribWG.msh",
+  "prefix": "res_ribwg/ribwg",
+  "wl_vec": [
+    1.15e-6
+  ],
+  "ref_index_map": {
+    "air": 1.0,
+    "core": 3.44,
+    "substrate": 3.40
+  },
+  "bcs": {
+    "bound": "PEC"
+  },
+  "pml_alpha_x": 0.04,
+  "pml_alpha_y": 0.04,
+  "refine_regions": {
+    "corner": 5
+  },
+  "singular_regions": [
+    "corner"
+  ],
+  "singular_porder": 1,
+  "porder": 3,
+  "n_eigen": 4,
+  "eigen_verbose": true,
+  "target_neff": 3.4641016151377544,
+  "sorting": "TargetRealPart",
+  "use_slepc": true,
+  "filter_bnd_eqs": true,
+  "optimize_bandwidth": true,
+  "print_gmesh": true,
+  "export_vtk": true,
+  "vtk_res": 3
+}

@@ -77,7 +77,7 @@ dim = 2
 field_ct = 1
 gmsh.model.mesh.field.add("Constant", field_ct)
 gmsh.model.mesh.field.set_number(field_ct, "IncludeBoundary", 1)
-gmsh.model.mesh.field.set_numbers(field_ct, "VolumesList", small_domains)
+gmsh.model.mesh.field.set_numbers(field_ct, "SurfacesList", small_domains)
 gmsh.model.mesh.field.set_number(field_ct, "VIn", el_core)
 gmsh.model.mesh.field.set_number(field_ct, "VOut", el_clad)
 
@@ -163,7 +163,7 @@ if __name__ == "__main__":
     dname = os.path.dirname(abspath)
     os.chdir(dname)
     filename = "stepfiber"
-    with open(filename+'_circdata.csv', 'w', encoding='UTF8') as f:
+    with open(filename+'_arcdata.csv', 'w', encoding='UTF8') as f:
         writer = csv.writer(f)
         header = ["xc(um)", "yc(um)", "zc(um)", "radius(um)", "matid"]
         writer.writerow(header)
